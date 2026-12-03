@@ -1,5 +1,5 @@
-/*! ひとり組版 v1.0.0 (web) */
-(function(g){g.HK=g.HK||{};g.HK.edition="web";g.HK.version="1.0.0";})(window);
+/*! ひとり組版 v1.0.1 (web) */
+(function(g){g.HK=g.HK||{};g.HK.edition="web";g.HK.version="1.0.1";})(window);
 /* ---- kumi.js ---- */
 /* ひとり組版 — 組版エンジン（DOMを使わない。node --test で確かめる） */
 (function (g) {
@@ -1201,27 +1201,35 @@
   }
   const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
+  // 入力が止まって0.6秒で保存する。原稿の切り替え・バックアップ・画面を閉じる前は flushSave で待たずに保存する
   let saveTimer = 0;
   function save() {
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      const data = { text: st.text, settings: st.s };
-      let ok;
-      if (!isPro()) ok = store.set('doc', data);
-      else {
-        ok = store.set('doc:' + st.docId, data);
-        const list = store.get('docs', []);
-        const d = list.find((x) => x.id === st.docId);
-        if (d) {
-          d.name = st.s.title || d.name || '無題';
-          d.updated = Date.now();
-          store.set('docs', list);
-          renderDocList();
-        }
+    saveTimer = setTimeout(flushSave, 600);
+  }
+  function cancelSave() {
+    clearTimeout(saveTimer);
+    saveTimer = 0;
+  }
+  function flushSave() {
+    if (!saveTimer) return;
+    cancelSave();
+    const data = { text: st.text, settings: st.s };
+    let ok;
+    if (!isPro()) ok = store.set('doc', data);
+    else {
+      ok = store.set('doc:' + st.docId, data);
+      const list = store.get('docs', []);
+      const d = list.find((x) => x.id === st.docId);
+      if (d) {
+        d.name = st.s.title || d.name || '無題';
+        d.updated = Date.now();
+        store.set('docs', list);
+        renderDocList();
       }
-      const msg = st.el && st.el.querySelector('[data-saved]');
-      if (msg) msg.textContent = ok ? 'このブラウザに保存しました' : '保存できませんでした（原稿が大きすぎるか、保存が許可されていません）';
-    }, 600);
+    }
+    const msg = st.el && st.el.querySelector('[data-saved]');
+    if (msg) msg.textContent = ok ? 'このブラウザに保存しました' : '保存できませんでした（原稿が大きすぎるか、保存が許可されていません）';
   }
 
   // ---------------- 画面 ----------------
@@ -1490,7 +1498,7 @@
 <li>「詳細設定」を開き、<b>余白は「なし」</b>か「デフォルト」、<b>倍率は 100</b>、<b>ヘッダーとフッターはオフ</b>にします。</li>
 <li>用紙サイズは自動で ${esc(st.s.pageW)}×${esc(st.s.pageH)}mm${st.s.bleed ? '（塗り足しを入れて ' + (st.s.pageW + 6) + '×' + (st.s.pageH + 6) + 'mm）' : ''} になります。「保存」を押します。</li>
 </ol>
-<p class="kh-note">ページ数が多いと、印刷の画面が開くまで少し時間がかかります。${safari ? '<br><b>Safari は用紙の大きさを守らないため、Chrome か Edge をお使いください。</b>' : ''}${ed() === 'trial' ? '<br>体験版のPDFには「体験版」の文字が入ります。' : ''}</p>
+<p class="kh-note">ページ数が多いと、印刷の画面が開くまで少し時間がかかります。${safari ? '<br><b>Safari での仕上がりは確かめていません。Chrome か Edge をお使いください。</b>' : ''}${ed() === 'trial' ? '<br>体験版のPDFには「体験版」の文字が入ります。' : ''}</p>
 <p class="kh-m-act"><button type="button" class="btn btn-primary" data-act="print">印刷の画面を開く</button> <button type="button" class="btn" data-act="close">やめる</button></p>`
     );
   }
@@ -1548,6 +1556,7 @@
       .join('');
   }
   function switchDoc(id) {
+    flushSave();
     store.set('cur', id);
     const d = loadDoc();
     st.text = d.text || '';
@@ -1572,6 +1581,7 @@
     const list = store.get('docs', []);
     const d = list.find((x) => x.id === st.docId);
     if (!d || !g.confirm(`「${d.name || '無題'}」を削除します。元に戻せません。よろしいですか？`)) return;
+    cancelSave();
     store.del('doc:' + d.id);
     const rest = list.filter((x) => x.id !== d.id);
     store.set('docs', rest);
@@ -1579,6 +1589,7 @@
     switchDoc(rest.length ? rest[0].id : null);
   }
   function backup() {
+    flushSave();
     const list = store.get('docs', []);
     const data = { app: 'hitori-kumihan', v: 1, saved: new Date().toISOString(), docs: list.map((d) => Object.assign({}, d, { data: store.get('doc:' + d.id, null) })) };
     const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
@@ -1597,6 +1608,7 @@
       const data = JSON.parse(await file.text());
       if (data.app !== 'hitori-kumihan' || !Array.isArray(data.docs)) throw new Error('形式が違います');
       if (!g.confirm(`バックアップの原稿 ${data.docs.length} 件を読み込みます。同じ原稿は上書きされます。よろしいですか？`)) return;
+      flushSave();
       const list = store.get('docs', []);
       for (const d of data.docs) {
         if (!d.id || !d.data) continue;
@@ -1689,6 +1701,10 @@
     });
     doc.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') closeModal();
+    });
+    g.addEventListener('pagehide', flushSave);
+    doc.addEventListener('visibilitychange', () => {
+      if (doc.visibilityState === 'hidden') flushSave();
     });
     g.addEventListener('afterprint', () => {
       const root = doc.getElementById('hk-print');
